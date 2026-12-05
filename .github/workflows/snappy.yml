@@ -1,0 +1,122 @@
+name: Get Snappy
+
+# Renders the theme screenshot matrix (spec/system/theme_screenshots_spec.rb)
+# and uploads the snapshots to Get Snappy, which reports the visual changes as
+# a check on the pull request. See .get-snappy.yml for the test command.
+#
+# The environment setup mirrors the system test job in tests.yml.
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: snappy-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  snapshots:
+    name: snapshots
+    runs-on: ubuntu-latest
+    container: discourse/discourse_test:release
+    timeout-minutes: 60
+
+    defaults:
+      run:
+        shell: bash
+
+    env:
+      RAILS_ENV: test
+      RUBY_YJIT_ENABLE: "1"
+      PGUSER: discourse
+      PGPASSWORD: discourse
+      CAPYBARA_DEFAULT_MAX_WAIT_TIME: 20
+      DBUS_SESSION_BUS_ADDRESS: "unix:path=/dev/null"
+      EMBER_ENV: development
+      LOAD_PLUGINS: "1"
+      PLAYWRIGHT_BROWSERS_PATH: /home/discourse/.cache/ms-playwright
+      SCREENSHOTS_THEMES: foundation
+      GET_SNAPPY_CLI_VERSION: 0.7.4
+      GET_SNAPPY_SERVER_LOCATION: https://staging.get-snappy.com
+      GET_SNAPPY_API_KEY: ${{ secrets.GET_SNAPPY_API_KEY }}
+      GET_SNAPPY_BRANCH: ${{ github.head_ref || github.ref_name }}
+      # Pull requests check out a merge commit; report the head commit so the
+      # check lands on the pull request.
+      GET_SNAPPY_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+
+    steps:
+      - name: Set working directory owner
+        run: chown root:root .
+
+      - uses: actions/checkout@v7
+        timeout-minutes: 5
+        with:
+          fetch-depth: 1
+
+      - name: Start redis
+        run: redis-server /etc/redis/redis.conf --daemonize yes --logfile ""
+
+      - name: Start Postgres
+        run: |
+          chown -R postgres /var/run/postgresql
+          sudo -E -u postgres script/start_test_db.rb
+          sudo -u postgres psql -c "CREATE ROLE $PGUSER LOGIN SUPERUSER PASSWORD '$PGPASSWORD';"
+
+      - name: Symlink vendor/bundle from image
+        run: ln -s /var/www/discourse/vendor/bundle vendor/bundle
+
+      - name: Setup gems
+        run: |
+          bundle config --local path vendor/bundle
+          bundle config --local deployment true
+          bundle config --local without development
+          bundle install --jobs $(($(nproc) - 1))
+          bundle clean
+
+      - name: pnpm install
+        run: pnpm install --frozen-lockfile
+
+      - name: Symlink plugin gems from image
+        run: |
+          for dir in /var/www/discourse/plugins/*/gems; do
+            plugin_dir="plugins/$(basename "$(dirname "$dir")")"
+            if [ -d "$plugin_dir" ] && [ ! -d "$plugin_dir/gems" ]; then
+              ln -s "$dir" "$plugin_dir/gems"
+            fi
+          done
+
+      - name: Create and migrate the database
+        env:
+          RAISE_SEED_ERRORS: "1"
+        run: bin/rake db:create db:migrate
+
+      - name: Ember build
+        run: script/assemble_ember_build.rb
+
+      - name: Install Playwright
+        run: pnpm exec playwright install chromium
+
+      - name: Precompile the JS bundles
+        run: bin/rake assets:precompile:asset_processor assets:precompile:pretty_text
+
+      - name: Deploy Playwright outside node_modules
+        run: |
+          pnpm deploy --filter @discourse/playwright-runner --prod tmp/playwright
+          echo "PLAYWRIGHT_CLI_EXECUTABLE_PATH=$PWD/tmp/playwright/node_modules/.bin/playwright" >> $GITHUB_ENV
+
+      - name: Install Get Snappy browsers
+        run: npx --yes "@get-snappy/cli@$GET_SNAPPY_CLI_VERSION" install-browsers
+
+      # The Snappy client serves snapshot assets from public/; the specs compile
+      # the stylesheets into the test cache during the run.
+      - name: Link the test stylesheet cache into public/
+        run: ln -sfn ../tmp/stylesheet-cache/test_0/default public/stylesheets
+
+      - name: Take and upload snapshots
+        run: npx --yes "@get-snappy/cli@$GET_SNAPPY_CLI_VERSION" snapshot-run
