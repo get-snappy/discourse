@@ -169,6 +169,13 @@ RSpec.configure do |config|
     color_rng = Random.new(seed)
     allow(SecureRandom).to receive(:hex).and_call_original
     allow(SecureRandom).to receive(:hex).with(3) { color_rng.bytes(3).unpack1("H*") }
+
+    # Invite keys are shown in invite links.
+    base58_rng = Random.new(seed)
+    base58_chars = [*"1".."9", *"A".."H", *"J".."N", *"P".."Z", *"a".."k", *"m".."z"]
+    allow(SecureRandom).to receive(:base58).and_wrap_original do |_original, length = 16|
+      Array.new(length) { base58_chars[base58_rng.rand(base58_chars.size)] }.join
+    end
   end
 end
 
