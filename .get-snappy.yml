@@ -1,0 +1,12 @@
+# Get Snappy visual regression snapshots (https://get-snappy.com).
+#
+# `get-snappy snapshot-run` runs `test_command`, renders each HTML snapshot
+# that spec/support/snappy_snapshot.rb sends, and uploads the screenshots.
+#
+# Snapshots reference stylesheets compiled into the test stylesheet cache, so
+# link it into public/ before running:
+#   ln -sfn ../tmp/stylesheet-cache/test_0/default public/stylesheets
+local_dist_dir: "public"
+test_command: "SNAPPY=1 TAKE_SCREENSHOTS=1 SCREENSHOTS_MODES=light bin/rspec --seed 1 spec/system/theme_screenshots_spec.rb"
+browsers: ["chrome"]
+snappy_workers: 4
