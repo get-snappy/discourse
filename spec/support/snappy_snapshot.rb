@@ -32,7 +32,7 @@ require_relative "theme_screenshot_marker"
 module SnappySnapshot
   VIEWPORT_HEIGHT = 1200
 
-  def snappy_snapshot(label:, only: nil)
+  def snappy_snapshot(label:, only: nil, wait_for_idle: true)
     return unless ENV["SNAPPY"] == "1"
 
     device = ENV["SCREENSHOTS_DEVICE"] || "desktop"
@@ -43,7 +43,7 @@ module SnappySnapshot
     width = nil
 
     page.driver.with_playwright_page do |pw_page|
-      snappy_wait_for_idle(pw_page)
+      snappy_wait_for_idle(pw_page) if wait_for_idle
       html =
         SnappySnapshot.self_contained_html(
           pw_page.content,
@@ -143,7 +143,10 @@ end
 module SnappySnapshotMarkerHook
   def screenshot_marker(label:, only: nil)
     super
-    snappy_snapshot(label: label, only: only)
+    # screenshot_marker has just waited for the network to settle. Waiting again
+    # doubles the time per marker, which pushes specs with two markers and a
+    # never-idle page past the 45s per-example limit on CI.
+    snappy_snapshot(label: label, only: only, wait_for_idle: false)
   end
 end
 
