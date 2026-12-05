@@ -32,25 +32,6 @@ require_relative "theme_screenshot_marker"
 module SnappySnapshot
   VIEWPORT_HEIGHT = 1200
 
-  # Chat message times come from the server clock when the spec creates the
-  # message, so they change on every run.
-  MASK_SELECTORS = %w[.chat-message-info__date .chat-message-left-gutter__date].freeze
-
-  # Replaces Math.random with a seeded generator (mulberry32), so client-side
-  # random choices such as the theme card placeholder art repeat between runs.
-  SEEDED_MATH_RANDOM = <<~JS
-    (() => {
-      let state = %<seed>d >>> 0;
-      Math.random = () => {
-        state = (state + 0x6d2b79f5) >>> 0;
-        let t = state;
-        t = Math.imul(t ^ (t >>> 15), t | 1);
-        t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-      };
-    })();
-  JS
-
   def snappy_snapshot(label:, only: nil)
     return unless ENV["SNAPPY"] == "1"
 
@@ -84,7 +65,6 @@ module SnappySnapshot
           dark_mode: mode == "dark",
           animations: "disabled",
           caret: "hide",
-          mask: MASK_SELECTORS,
         },
       )
     end
@@ -169,27 +149,6 @@ end
 
 ThemeScreenshotMarker.include(SnappySnapshot)
 ThemeScreenshotMarker.prepend(SnappySnapshotMarkerHook)
-
-# Installed on first navigation rather than in a before hook: support files
-# load before rails_helper registers the hook that switches to the Playwright
-# driver, so an earlier before hook would reach the wrong driver.
-module SnappySeededBrowserRandom
-  def visit(...)
-    if ENV["SNAPPY"] == "1" && driver.respond_to?(:with_playwright_page)
-      driver.with_playwright_page do |pw_page|
-        unless pw_page.instance_variable_get(:@snappy_seeded_random)
-          seed = (ENV["SNAPPY_SEED"] || 1).to_i
-          pw_page.add_init_script(script: format(SnappySnapshot::SEEDED_MATH_RANDOM, seed: seed))
-          pw_page.instance_variable_set(:@snappy_seeded_random, true)
-        end
-      end
-    end
-
-    super
-  end
-end
-
-Capybara::Session.prepend(SnappySeededBrowserRandom)
 
 # Snapshots are compared against a baseline, so the data a spec fabricates
 # has to render identically on every run. Run the snapshot job with a fixed
