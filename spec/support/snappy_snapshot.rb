@@ -44,7 +44,12 @@ module SnappySnapshot
 
     page.driver.with_playwright_page do |pw_page|
       snappy_wait_for_idle(pw_page)
-      html = SnappySnapshot.self_contained_html(pw_page.content, page.server.base_url)
+      html =
+        SnappySnapshot.self_contained_html(
+          pw_page.content,
+          page.server.base_url,
+          blob_data_urls: snappy_blob_data_urls(pw_page),
+        )
       width = pw_page.viewport_size[:width]
     end
 
@@ -65,7 +70,9 @@ module SnappySnapshot
     end
   end
 
-  def self.self_contained_html(html, server_origin)
+  def self.self_contained_html(html, server_origin, blob_data_urls: {})
+    html = blob_data_urls.reduce(html) { |result, (blob, data)| result.gsub(blob, data) }
+
     html
       .gsub(%r{<script\b.*?</script>}m, "")
       .gsub(/<link\b[^>]*rel="(?:modulepreload|preload)"[^>]*>/, "")
@@ -96,6 +103,28 @@ module SnappySnapshot
 
   def snappy_modes
     (ENV["SNAPPY_MODES"] || "light,dark").split(",").map(&:strip)
+  end
+
+  # Previews of files picked in the browser (e.g. an avatar before upload) use
+  # blob: URLs, which only resolve inside the page that created them.
+  def snappy_blob_data_urls(pw_page)
+    pw_page.evaluate(<<~JS)
+      async () => {
+        const urls = [...new Set(
+          [...document.querySelectorAll("img[src^='blob:']")].map((img) => img.src)
+        )];
+        const entries = await Promise.all(urls.map(async (url) => {
+          const blob = await (await fetch(url)).blob();
+          const data = await new Promise((resolve) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(reader.result);
+            reader.readAsDataURL(blob);
+          });
+          return [url, data];
+        }));
+        return Object.fromEntries(entries);
+      }
+    JS
   end
 
   def snappy_wait_for_idle(pw_page)
