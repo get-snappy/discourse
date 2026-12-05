@@ -15,7 +15,8 @@ require_relative "theme_screenshot_marker"
 # theme screenshots matrix runner drives it without changes:
 #
 #   SNAPPY=1 TAKE_SCREENSHOTS=1 SCREENSHOTS_MODES=light \
-#     get-snappy snapshot-run   # test_command: bin/rspec spec/system/theme_screenshots_spec.rb
+#     get-snappy snapshot-run
+#   # test_command: bin/rspec --seed 1 spec/system/theme_screenshots_spec.rb
 #
 # Only the light leg is needed: each capture is sent twice, once rendered
 # light and once dark, because the page links both color scheme stylesheets
@@ -119,3 +120,22 @@ end
 
 ThemeScreenshotMarker.include(SnappySnapshot)
 ThemeScreenshotMarker.prepend(SnappySnapshotMarkerHook)
+
+# Snapshots are compared against a baseline, so the data a spec fabricates
+# has to render identically on every run. Run the snapshot job with a fixed
+# `--seed` as well, since fabricator sequences (e.g. `bruce#{n}` usernames)
+# depend on example order.
+RSpec.configure do |config|
+  config.before(:each, type: :system) do
+    next unless ENV["SNAPPY"] == "1"
+
+    seed = (ENV["SNAPPY_SEED"] || 1).to_i
+    Kernel.srand(seed)
+    Faker::Config.random = Random.new(seed)
+
+    # Category colors come from SecureRandom.hex(3), which can't be seeded.
+    color_rng = Random.new(seed)
+    allow(SecureRandom).to receive(:hex).and_call_original
+    allow(SecureRandom).to receive(:hex).with(3) { color_rng.bytes(3).unpack1("H*") }
+  end
+end
