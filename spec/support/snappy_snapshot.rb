@@ -168,3 +168,55 @@ RSpec.configure do |config|
     allow(SecureRandom).to receive(:hex).with(3) { color_rng.bytes(3).unpack1("H*") }
   end
 end
+
+# Freezes the server clock for snapshot runs, so timestamps on fabricated
+# records (e.g. chat message times) render the same on every run.
+#
+# The clock is frozen at the start of every before_all block as well as every
+# example, because `fab!` records are created once per group, before any
+# per-example hook runs.
+#
+# The time is in the future: auth cookies are issued with an expiry relative
+# to the frozen time, and the browser checks them against its real clock.
+module SnappyClock
+  def self.time
+    @time ||= Time.zone.parse(ENV["SNAPPY_TIME"] || "2030-01-15 10:00:00 UTC")
+  end
+
+  def self.freeze!
+    helper.travel_to(time)
+  end
+
+  def self.thaw!
+    helper.travel_back
+  end
+
+  def self.helper
+    @helper ||= Object.new.extend(ActiveSupport::Testing::TimeHelpers)
+  end
+end
+
+if ENV["SNAPPY"] == "1"
+  if defined?(TestProf::BeforeAll)
+    TestProf::BeforeAll.configure do |config|
+      config.before(:begin) { SnappyClock.freeze! }
+      config.after(:rollback) { SnappyClock.thaw! }
+    end
+  end
+
+  RSpec.configure do |config|
+    config.before(:each, type: :system) { SnappyClock.freeze! }
+    config.after(:each, type: :system) { SnappyClock.thaw! }
+
+    # Registered from before(:suite) so it runs at the end of the before(:each)
+    # chain, after rails_helper has switched to the Playwright driver. Relative
+    # dates ("Today", "2 minutes ago") are computed in the browser.
+    config.before(:suite) do
+      RSpec.configure do |suite_config|
+        suite_config.before(:each, type: :system) do |example|
+          BrowserTime.freeze(page, SnappyClock.time) unless example.metadata[:time]
+        end
+      end
+    end
+  end
+end
