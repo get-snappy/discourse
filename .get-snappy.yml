@@ -7,6 +7,6 @@
 # link it into public/ before running:
 #   ln -sfn ../tmp/stylesheet-cache/test_0/default public/stylesheets
 local_dist_dir: "public"
-test_command: "SNAPPY=1 TAKE_SCREENSHOTS=1 SCREENSHOTS_MODES=light bin/rspec --seed 1 spec/system/theme_screenshots_spec.rb"
+test_command: "LOAD_PLUGINS=1 SNAPPY=1 TAKE_SCREENSHOTS=1 SCREENSHOTS_MODES=light bin/rspec --seed 1 spec/system/theme_screenshots_spec.rb"
 browsers: ["chrome"]
 snappy_workers: 4
