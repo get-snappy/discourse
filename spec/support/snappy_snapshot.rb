@@ -1,0 +1,121 @@
+# frozen_string_literal: true
+
+require "net/http"
+require "base64"
+require_relative "theme_screenshot_marker"
+
+# Sends HTML snapshots of system spec pages to a local Snappy client
+# (`get-snappy snapshot-run`, https://get-snappy.com) for visual regression
+# testing. A no-op unless SNAPPY=1 is set.
+#
+# Usage:
+#   snappy_snapshot(label: "composer-open")
+#
+# Every existing `screenshot_marker` call also triggers a snapshot, so the
+# theme screenshots matrix runner drives it without changes:
+#
+#   SNAPPY=1 TAKE_SCREENSHOTS=1 SCREENSHOTS_MODES=light \
+#     get-snappy snapshot-run   # test_command: bin/rspec spec/system/theme_screenshots_spec.rb
+#
+# Only the light leg is needed: each capture is sent twice, once rendered
+# light and once dark, because the page links both color scheme stylesheets
+# behind prefers-color-scheme media queries.
+#
+# The Snappy client re-renders the HTML in its own browsers, serving every
+# other path from `local_dist_dir` (Discourse's public/ directory). It can't
+# reach the test server, so the HTML is made self-contained first.
+#
+# Optional env vars:
+#   SNAPPY_ENDPOINT — Snappy client address (default: http://localhost:4050)
+#   SNAPPY_MODES    — comma-separated modes to send (default: light,dark)
+module SnappySnapshot
+  VIEWPORT_HEIGHT = 1200
+
+  def snappy_snapshot(label:, only: nil)
+    return unless ENV["SNAPPY"] == "1"
+
+    device = ENV["SCREENSHOTS_DEVICE"] || "desktop"
+    return if only && only.to_s != device
+
+    theme_name = ENV["SCREENSHOTS_THEME_NAME"] || "default"
+    html = nil
+    width = nil
+
+    page.driver.with_playwright_page do |pw_page|
+      snappy_wait_for_idle(pw_page)
+      html = SnappySnapshot.self_contained_html(pw_page.content, page.server.base_url)
+      width = pw_page.viewport_size[:width]
+    end
+
+    snappy_modes.each do |mode|
+      SnappySnapshot.post(
+        name: "#{device}-#{theme_name}-#{mode}-#{label}",
+        html: html,
+        options: {
+          dimensions: [{ width: width, height: VIEWPORT_HEIGHT }],
+        },
+        playwright_options: {
+          full_page: false,
+          dark_mode: mode == "dark",
+          animations: "disabled",
+          caret: "hide",
+        },
+      )
+    end
+  end
+
+  def self.self_contained_html(html, server_origin)
+    html
+      .gsub(%r{<script\b.*?</script>}m, "")
+      .gsub(/<link\b[^>]*rel="(?:modulepreload|preload)"[^>]*>/, "")
+      .gsub(server_origin, "")
+      .gsub(%r{/letter_avatar/([^/"']+)/(\d+)/[^"'\s)]+?\.png}) do
+        # Letter avatars are generated per request and keyed by username, so
+        # there's no static file the Snappy client could serve for this URL.
+        file = LetterAvatar.generate(Regexp.last_match(1), Regexp.last_match(2).to_i)
+        "data:image/png;base64,#{Base64.strict_encode64(File.binread(file))}"
+      end
+  end
+
+  def self.post(payload)
+    endpoint = ENV["SNAPPY_ENDPOINT"] || "http://localhost:4050"
+    uri = URI("#{endpoint}/snappy-api/snapshot/#{SecureRandom.uuid}")
+    response = Net::HTTP.post(uri, payload.to_json, "Content-Type" => "application/json")
+
+    if response.is_a?(Net::HTTPSuccess)
+      puts "snappy: #{payload[:name]}"
+    else
+      raise "Snappy rejected snapshot #{payload[:name]}: #{response.code} #{response.body}"
+    end
+  rescue Errno::ECONNREFUSED
+    raise "No Snappy client at #{endpoint}. Run the specs via `get-snappy snapshot-run`."
+  end
+
+  private
+
+  def snappy_modes
+    (ENV["SNAPPY_MODES"] || "light,dark").split(",").map(&:strip)
+  end
+
+  def snappy_wait_for_idle(pw_page)
+    # MessageBus long-polls keep the network busy, so networkidle would
+    # otherwise never settle. screenshot_marker does the same.
+    unless @message_bus_blocked
+      pw_page.route(%r{/message-bus/}, ->(route, _request) { route.abort })
+      @message_bus_blocked = true
+    end
+    pw_page.wait_for_load_state(state: "networkidle", timeout: 10_000)
+  rescue Playwright::TimeoutError
+    # page is visually complete; a stray background request is still open
+  end
+end
+
+module SnappySnapshotMarkerHook
+  def screenshot_marker(label:, only: nil)
+    super
+    snappy_snapshot(label: label, only: only)
+  end
+end
+
+ThemeScreenshotMarker.include(SnappySnapshot)
+ThemeScreenshotMarker.prepend(SnappySnapshotMarkerHook)
