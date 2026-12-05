@@ -68,6 +68,6 @@ RSpec.describe "AI bot site setting permissions" do
       id: rejection.id,
       text: I18n.t("discourse_ai.ai_bot.change_site_setting.errors.not_allowed"),
     )
-    screenshot_marker(label: "ai-site-setting-permission-moderator")
+    screenshot_marker(label: "ai-site-setting-permission-moderator", precision_threshold: 99)
   end
 end

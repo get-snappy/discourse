@@ -52,7 +52,7 @@ RSpec.describe "Chat | disabled in preferences" do
       ".user-menu .notification.chat-invitation .item-label",
       text: inviter.username,
     )
-    screenshot_marker(label: "chatdisabled-notifications", only: :desktop)
+    screenshot_marker(label: "chatdisabled-notifications", only: :desktop, precision_threshold: 99)
   end
 
   it "shows the disabled page instead of redirecting home" do

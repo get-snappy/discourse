@@ -12,6 +12,13 @@ require_relative "theme_screenshot_marker"
 # Usage:
 #   snappy_snapshot(label: "composer-open")
 #
+# `precision_threshold:` (a percentage, default 99.4 on the server) lowers the
+# similarity a snapshot needs to match its baseline. Use it for pages with a
+# small element that legitimately settles at different times, such as a
+# presence dot or an unread badge fed by background requests:
+#
+#   screenshot_marker(label: "chat-drawer", precision_threshold: 99)
+#
 # Every existing `screenshot_marker` call also triggers a snapshot, so the
 # theme screenshots matrix runner drives it without changes:
 #
@@ -33,7 +40,7 @@ require_relative "theme_screenshot_marker"
 module SnappySnapshot
   VIEWPORT_HEIGHT = 1200
 
-  def snappy_snapshot(label:, only: nil, wait_for_idle: true)
+  def snappy_snapshot(label:, only: nil, wait_for_idle: true, precision_threshold: nil)
     return unless ENV["SNAPPY"] == "1"
 
     device = ENV["SCREENSHOTS_DEVICE"] || "desktop"
@@ -60,7 +67,8 @@ module SnappySnapshot
         html: html,
         options: {
           dimensions: [{ width: width, height: VIEWPORT_HEIGHT }],
-        },
+          precision_threshold: precision_threshold,
+        }.compact,
         playwright_options: {
           full_page: false,
           dark_mode: mode == "dark",
@@ -142,12 +150,17 @@ module SnappySnapshot
 end
 
 module SnappySnapshotMarkerHook
-  def screenshot_marker(label:, only: nil)
-    super
+  def screenshot_marker(label:, only: nil, precision_threshold: nil)
+    super(label: label, only: only)
     # screenshot_marker has just waited for the network to settle. Waiting again
     # doubles the time per marker, which pushes specs with two markers and a
     # never-idle page past the 45s per-example limit on CI.
-    snappy_snapshot(label: label, only: only, wait_for_idle: false)
+    snappy_snapshot(
+      label: label,
+      only: only,
+      wait_for_idle: false,
+      precision_threshold: precision_threshold,
+    )
   end
 end
 

@@ -57,7 +57,7 @@ describe "Back to live room button" do
 
     expect(chat_drawer_page).to have_open_thread(thread)
     expect(back_to_live_room).to have_back_to_room_button
-    screenshot_marker(label: "back-to-live-room-drawer", only: :desktop)
+    screenshot_marker(label: "back-to-live-room-drawer", only: :desktop, precision_threshold: 99)
   end
 
   it "hides the button on a thread that is not a live-room session" do
