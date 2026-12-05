@@ -169,44 +169,71 @@ RSpec.configure do |config|
   end
 end
 
-# Freezes the server clock for snapshot runs, so timestamps on fabricated
-# records (e.g. chat message times) render the same on every run.
+# Runs the server clock from fixed times for snapshot runs, so timestamps on
+# fabricated records (e.g. chat message times) render the same on every run.
+# The clock keeps ticking rather than standing still, because specs such as
+# post_history_spec need successive edits to land at different times.
 #
-# The clock is frozen at the start of every before_all block as well as every
-# example, because `fab!` records are created once per group, before any
-# per-example hook runs.
+# `fab!` records are created once per group, before any per-example hook, so
+# group setup starts at group_time and each example at example_time, an hour
+# later. Time must never run backwards past a record's timestamp: Discourse
+# would treat an edit as older than the post it changes. Between examples the
+# clock returns to between_time, for nested groups' setup.
 #
-# The time is in the future: auth cookies are issued with an expiry relative
-# to the frozen time, and the browser checks them against its real clock.
+# The times are in the future: auth cookies are issued with an expiry relative
+# to the server clock, and the browser checks them against its real clock.
 module SnappyClock
-  def self.time
-    @time ||= Time.zone.parse(ENV["SNAPPY_TIME"] || "2030-01-15 10:00:00 UTC")
+  def self.group_time
+    @group_time ||= Time.zone.parse(ENV["SNAPPY_TIME"] || "2030-01-15 10:00:00 UTC")
   end
 
-  def self.freeze!
-    helper.travel_to(time)
+  def self.between_time = group_time + 30.minutes
+  def self.example_time = group_time + 1.hour
+
+  def self.run_from(time)
+    base = time.to_r
+    started = monotonic
+    now = -> { Time.at(base + monotonic - started) }
+
+    stubs.unstub_all!
+    stubs.stub_object(Time, :now) { now.call }
+    stubs.stub_object(DateTime, :now) { now.call.to_datetime }
+    stubs.stub_object(Date, :today) { now.call.to_date }
   end
 
-  def self.thaw!
-    helper.travel_back
+  def self.stop!
+    stubs.unstub_all!
   end
 
-  def self.helper
-    @helper ||= Object.new.extend(ActiveSupport::Testing::TimeHelpers)
+  def self.monotonic
+    Process.clock_gettime(Process::CLOCK_MONOTONIC, :float_second)
+  end
+
+  def self.stubs
+    @stubs ||= ActiveSupport::Testing::SimpleStubs.new
   end
 end
 
 if ENV["SNAPPY"] == "1"
   if defined?(TestProf::BeforeAll)
+    group_depth = 0
+
     TestProf::BeforeAll.configure do |config|
-      config.before(:begin) { SnappyClock.freeze! }
-      config.after(:rollback) { SnappyClock.thaw! }
+      config.before(:begin) do
+        SnappyClock.run_from(SnappyClock.group_time) if group_depth.zero?
+        group_depth += 1
+      end
+
+      config.after(:rollback) do
+        group_depth -= 1
+        SnappyClock.stop! if group_depth.zero?
+      end
     end
   end
 
   RSpec.configure do |config|
-    config.before(:each, type: :system) { SnappyClock.freeze! }
-    config.after(:each, type: :system) { SnappyClock.thaw! }
+    config.before(:each, type: :system) { SnappyClock.run_from(SnappyClock.example_time) }
+    config.after(:each, type: :system) { SnappyClock.run_from(SnappyClock.between_time) }
 
     # Registered from before(:suite) so it runs at the end of the before(:each)
     # chain, after rails_helper has switched to the Playwright driver. Relative
@@ -214,7 +241,7 @@ if ENV["SNAPPY"] == "1"
     config.before(:suite) do
       RSpec.configure do |suite_config|
         suite_config.before(:each, type: :system) do |example|
-          BrowserTime.freeze(page, SnappyClock.time) unless example.metadata[:time]
+          BrowserTime.freeze(page, SnappyClock.example_time) unless example.metadata[:time]
         end
       end
     end
