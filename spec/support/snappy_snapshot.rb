@@ -2,6 +2,7 @@
 
 require "net/http"
 require "base64"
+require "zlib"
 require_relative "theme_screenshot_marker"
 
 # Sends HTML snapshots of system spec pages to a local Snappy client
@@ -158,7 +159,7 @@ ThemeScreenshotMarker.prepend(SnappySnapshotMarkerHook)
 # `--seed` as well, since fabricator sequences (e.g. `bruce#{n}` usernames)
 # depend on example order.
 RSpec.configure do |config|
-  config.before(:each, type: :system) do
+  config.before(:each, type: :system) do |example|
     next unless ENV["SNAPPY"] == "1"
 
     seed = (ENV["SNAPPY_SEED"] || 1).to_i
@@ -170,8 +171,9 @@ RSpec.configure do |config|
     allow(SecureRandom).to receive(:hex).and_call_original
     allow(SecureRandom).to receive(:hex).with(3) { color_rng.bytes(3).unpack1("H*") }
 
-    # Invite keys are shown in invite links.
-    base58_rng = Random.new(seed)
+    # Invite keys are shown in invite links. They must also be unique, and
+    # records can outlive an example, so each example gets its own sequence.
+    base58_rng = Random.new(seed ^ Zlib.crc32(example.full_description))
     base58_chars = [*"1".."9", *"A".."H", *"J".."N", *"P".."Z", *"a".."k", *"m".."z"]
     allow(SecureRandom).to receive(:base58).and_wrap_original do |_original, length = 16|
       Array.new(length) { base58_chars[base58_rng.rand(base58_chars.size)] }.join
