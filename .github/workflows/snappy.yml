@@ -118,5 +118,8 @@ jobs:
       - name: Link the test stylesheet cache into public/
         run: ln -sfn ../tmp/stylesheet-cache/test_0/default public/stylesheets
 
+      # CI=true turns on Discourse's 45 second per-example timeout
+      # (spec/support/ci.rb). Screenshot markers wait up to 10 seconds each for
+      # the network to settle, so specs with several markers exceed it.
       - name: Take and upload snapshots
-        run: npx --yes "@get-snappy/cli@$GET_SNAPPY_CLI_VERSION" snapshot-run
+        run: env -u CI npx --yes "@get-snappy/cli@$GET_SNAPPY_CLI_VERSION" snapshot-run
