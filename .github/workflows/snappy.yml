@@ -20,15 +20,33 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  GET_SNAPPY_CLI_VERSION: 0.7.4
+  GET_SNAPPY_SERVER_LOCATION: https://staging.get-snappy.com
+  GET_SNAPPY_API_KEY: ${{ secrets.GET_SNAPPY_API_KEY }}
+  GET_SNAPPY_BRANCH: ${{ github.head_ref || github.ref_name }}
+  # Pull requests check out a merge commit; report the head commit so the
+  # check lands on the pull request.
+  GET_SNAPPY_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+  # Each device runs as its own job and uploads into one shared build, which
+  # the finalize job completes once every device has finished.
+  GET_SNAPPY_PARALLEL: "true"
+  GET_SNAPPY_UNIQUE_IDENTIFIER: ${{ github.run_id }}-${{ github.run_attempt }}
+
 jobs:
   snapshots:
-    name: snapshots
+    name: snapshots (${{ matrix.device }})
     runs-on: ubuntu-latest
     container: discourse/discourse_test:release
     timeout-minutes: 60
     # Pull requests from other forks don't receive the API key, so they could
     # never upload.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+
+    strategy:
+      fail-fast: false
+      matrix:
+        device: [desktop, mobile]
 
     defaults:
       run:
@@ -45,13 +63,7 @@ jobs:
       LOAD_PLUGINS: "1"
       PLAYWRIGHT_BROWSERS_PATH: /home/discourse/.cache/ms-playwright
       SCREENSHOTS_THEMES: foundation
-      GET_SNAPPY_CLI_VERSION: 0.7.4
-      GET_SNAPPY_SERVER_LOCATION: https://staging.get-snappy.com
-      GET_SNAPPY_API_KEY: ${{ secrets.GET_SNAPPY_API_KEY }}
-      GET_SNAPPY_BRANCH: ${{ github.head_ref || github.ref_name }}
-      # Pull requests check out a merge commit; report the head commit so the
-      # check lands on the pull request.
-      GET_SNAPPY_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+      SNAPPY_DEVICES: ${{ matrix.device }}
 
     steps:
       - name: Set working directory owner
@@ -126,3 +138,13 @@ jobs:
       # the network to settle, so specs with several markers exceed it.
       - name: Take and upload snapshots
         run: env -u CI npx --yes "@get-snappy/cli@$GET_SNAPPY_CLI_VERSION" snapshot-run
+
+  finalize:
+    name: finalize
+    needs: snapshots
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Complete the Get Snappy build
+        run: npx --yes "@get-snappy/cli@$GET_SNAPPY_CLI_VERSION" finalize-build
