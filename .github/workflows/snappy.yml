@@ -26,6 +26,9 @@ jobs:
     runs-on: ubuntu-latest
     container: discourse/discourse_test:release
     timeout-minutes: 60
+    # Pull requests from other forks don't receive the API key, so they could
+    # never upload.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
 
     defaults:
       run:

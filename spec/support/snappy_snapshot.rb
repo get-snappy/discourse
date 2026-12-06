@@ -123,42 +123,53 @@ module SnappySnapshot
           [...document.querySelectorAll("img[src^='blob:']")].map((img) => img.src)
         )];
         const entries = await Promise.all(urls.map(async (url) => {
-          const blob = await (await fetch(url)).blob();
-          const data = await new Promise((resolve) => {
-            const reader = new FileReader();
-            reader.onload = () => resolve(reader.result);
-            reader.readAsDataURL(blob);
-          });
-          return [url, data];
+          try {
+            const blob = await (await fetch(url)).blob();
+            const data = await new Promise((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onload = () => resolve(reader.result);
+              reader.onerror = () => reject(reader.error);
+              reader.readAsDataURL(blob);
+            });
+            return [url, data];
+          } catch {
+            // The page has already revoked this URL; it renders blank.
+            return null;
+          }
         }));
-        return Object.fromEntries(entries);
+        return Object.fromEntries(entries.filter(Boolean));
       }
     JS
   end
 
+  MESSAGE_BUS_PATH = %r{/message-bus/}
+
   def snappy_wait_for_idle(pw_page)
     # MessageBus long-polls keep the network busy, so networkidle would
-    # otherwise never settle. screenshot_marker does the same.
-    unless @message_bus_blocked
-      pw_page.route(%r{/message-bus/}, ->(route, _request) { route.abort })
-      @message_bus_blocked = true
+    # otherwise never settle. Unlike screenshot_marker, the block is lifted
+    # afterwards so later steps in the spec still receive live updates.
+    abort = ->(route, _request) { route.abort }
+    pw_page.route(MESSAGE_BUS_PATH, abort)
+    begin
+      pw_page.wait_for_load_state(state: "networkidle", timeout: 10_000)
+    rescue Playwright::TimeoutError
+      # page is visually complete; a stray background request is still open
+    ensure
+      pw_page.unroute(MESSAGE_BUS_PATH, handler: abort)
     end
-    pw_page.wait_for_load_state(state: "networkidle", timeout: 10_000)
-  rescue Playwright::TimeoutError
-    # page is visually complete; a stray background request is still open
   end
 end
 
 module SnappySnapshotMarkerHook
-  def screenshot_marker(label:, only: nil, precision_threshold: nil)
-    super(label: label, only: only)
-    # screenshot_marker has just waited for the network to settle. Waiting again
-    # doubles the time per marker, which pushes specs with two markers and a
-    # never-idle page past the 45s per-example limit on CI.
+  def screenshot_marker(precision_threshold: nil, **marker_options)
+    super(**marker_options)
+    # With TAKE_SCREENSHOTS=1, screenshot_marker has just waited for the network
+    # to settle. Waiting again doubles the time per marker, which pushes specs
+    # with two markers and a never-idle page past the 45s per-example limit on CI.
     snappy_snapshot(
-      label: label,
-      only: only,
-      wait_for_idle: false,
+      label: marker_options[:label],
+      only: marker_options[:only],
+      wait_for_idle: ENV["TAKE_SCREENSHOTS"] != "1",
       precision_threshold: precision_threshold,
     )
   end
@@ -171,25 +182,49 @@ ThemeScreenshotMarker.prepend(SnappySnapshotMarkerHook)
 # has to render identically on every run. Run the snapshot job with a fixed
 # `--seed` as well, since fabricator sequences (e.g. `bruce#{n}` usernames)
 # depend on example order.
-RSpec.configure do |config|
-  config.before(:each, type: :system) do |example|
-    next unless ENV["SNAPPY"] == "1"
+#
+# The random sources are reseeded both for group setup (`fab!`) and for each
+# example. rspec-mocks can't stub outside an example, so SecureRandom is
+# stubbed once for the whole run and reads the current generators.
+module SnappySeed
+  BASE58_CHARS = [*"1".."9", *"A".."H", *"J".."N", *"P".."Z", *"a".."k", *"m".."z"].freeze
 
-    seed = (ENV["SNAPPY_SEED"] || 1).to_i
-    Kernel.srand(seed)
-    Faker::Config.random = Random.new(seed)
+  class << self
+    attr_reader :color_rng, :base58_rng
 
-    # Category colors come from SecureRandom.hex(3), which can't be seeded.
-    color_rng = Random.new(seed)
-    allow(SecureRandom).to receive(:hex).and_call_original
-    allow(SecureRandom).to receive(:hex).with(3) { color_rng.bytes(3).unpack1("H*") }
+    def seed
+      (ENV["SNAPPY_SEED"] || 1).to_i
+    end
 
     # Invite keys are shown in invite links. They must also be unique, and
-    # records can outlive an example, so each example gets its own sequence.
-    base58_rng = Random.new(seed ^ Zlib.crc32(example.full_description))
-    base58_chars = [*"1".."9", *"A".."H", *"J".."N", *"P".."Z", *"a".."k", *"m".."z"]
-    allow(SecureRandom).to receive(:base58).and_wrap_original do |_original, length = 16|
-      Array.new(length) { base58_chars[base58_rng.rand(base58_chars.size)] }.join
+    # records can outlive the scope that created them, so each group and
+    # example gets its own base58 sequence, keyed by its description.
+    def reset!(key)
+      Kernel.srand(seed)
+      Faker::Config.random = Random.new(seed)
+      @color_rng = Random.new(seed)
+      @base58_rng = Random.new(seed ^ Zlib.crc32(key))
+    end
+
+    def install!
+      reset!("suite")
+      hex = SecureRandom.method(:hex)
+
+      # Category colors come from SecureRandom.hex(3), which can't be seeded.
+      stubs.stub_object(SecureRandom, :hex) do |length = nil|
+        length == 3 ? SnappySeed.color_rng.bytes(3).unpack1("H*") : hex.call(length)
+      end
+
+      stubs.stub_object(SecureRandom, :base58) do |length = 16|
+        rng = SnappySeed.base58_rng
+        Array.new(length) { BASE58_CHARS[rng.rand(BASE58_CHARS.size)] }.join
+      end
+    end
+
+    private
+
+    def stubs
+      @stubs ||= ActiveSupport::Testing::SimpleStubs.new
     end
   end
 end
@@ -216,6 +251,9 @@ module SnappyClock
   def self.example_time = group_time + 1.hour
 
   def self.run_from(time)
+    # A spec that freezes time owns the clock until it unfreezes.
+    return if TrackTimeStub.stubbed
+
     base = time.to_r
     started = monotonic
     now = -> { Time.at(base + monotonic - started) }
@@ -244,8 +282,11 @@ if ENV["SNAPPY"] == "1"
     group_depth = 0
 
     TestProf::BeforeAll.configure do |config|
-      config.before(:begin) do
-        SnappyClock.run_from(SnappyClock.group_time) if group_depth.zero?
+      config.before(:begin) do |scope|
+        if group_depth.zero?
+          SnappyClock.run_from(SnappyClock.group_time)
+          SnappySeed.reset!(scope.metadata[:full_description].to_s)
+        end
         group_depth += 1
       end
 
@@ -257,8 +298,20 @@ if ENV["SNAPPY"] == "1"
   end
 
   RSpec.configure do |config|
-    config.before(:each, type: :system) { SnappyClock.run_from(SnappyClock.example_time) }
-    config.after(:each, type: :system) { SnappyClock.run_from(SnappyClock.between_time) }
+    config.before(:suite) { SnappySeed.install! }
+
+    config.before(:each, type: :system) do |example|
+      SnappySeed.reset!(example.full_description)
+      SnappyClock.run_from(SnappyClock.example_time)
+    end
+
+    config.after(:each, type: :system) do
+      # freeze_time stubs Time.now on top of the clock, and rails_helper only
+      # removes it after this hook. Restoring the clock underneath it first
+      # would leave the frozen time in place for later examples.
+      unfreeze_time if TrackTimeStub.stubbed
+      SnappyClock.run_from(SnappyClock.between_time)
+    end
 
     # Registered from before(:suite) so it runs at the end of the before(:each)
     # chain, after rails_helper has switched to the Playwright driver. Relative
