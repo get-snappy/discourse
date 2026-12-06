@@ -1,0 +1,19 @@
+# Get Snappy visual regression snapshots (https://get-snappy.com).
+#
+# `get-snappy snapshot-run` runs `test_command`, renders each HTML snapshot
+# that spec/support/snappy_snapshot.rb sends, and uploads the screenshots.
+#
+# Snapshots reference stylesheets compiled into the test stylesheet cache, so
+# link it into public/ before running:
+#   ln -sfn ../tmp/stylesheet-cache/test_0/default public/stylesheets
+local_dist_dir: "public"
+# One rspec process per device: switching from the desktop leg to the mobile
+# leg inside a single process hangs on the first mobile example.
+# SNAPPY_DEVICES picks the devices, so CI can run each one as its own job.
+test_command: >-
+  for device in ${SNAPPY_DEVICES:-desktop mobile}; do
+  LOAD_PLUGINS=1 SNAPPY=1 TAKE_SCREENSHOTS=1 SCREENSHOTS_MODES=light SCREENSHOTS_DEVICES=$device
+  bin/rspec --seed 1 spec/system/theme_screenshots_spec.rb || status=1;
+  done; exit ${status:-0}
+browsers: ["chrome"]
+snappy_workers: 4
