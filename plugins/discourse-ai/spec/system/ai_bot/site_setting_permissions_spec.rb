@@ -54,6 +54,8 @@ RSpec.describe "AI bot site setting permissions" do
       id: rejection.id,
       text: I18n.t("discourse_ai.ai_bot.change_site_setting.errors.not_allowed"),
     )
+    # Presence arrives over MessageBus some time after the page loads.
+    expect(page).to have_css(".chat-user-avatar.is-online")
     screenshot_marker(label: "ai-site-setting-permission-regular-user")
   end
 
@@ -68,6 +70,8 @@ RSpec.describe "AI bot site setting permissions" do
       id: rejection.id,
       text: I18n.t("discourse_ai.ai_bot.change_site_setting.errors.not_allowed"),
     )
+    # Presence arrives over MessageBus some time after the page loads.
+    expect(page).to have_css(".chat-user-avatar.is-online")
     screenshot_marker(label: "ai-site-setting-permission-moderator", precision_threshold: 99)
   end
 end
