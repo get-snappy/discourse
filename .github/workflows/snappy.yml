@@ -28,14 +28,14 @@ env:
   # Pull requests check out a merge commit; report the head commit so the
   # check lands on the pull request.
   GET_SNAPPY_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
-  # Each device runs as its own job and uploads into one shared build, which
-  # the finalize job completes once every device has finished.
+  # Each shard runs as its own job and uploads into one shared build, which
+  # the finalize job completes once every shard has finished.
   GET_SNAPPY_PARALLEL: "true"
   GET_SNAPPY_UNIQUE_IDENTIFIER: ${{ github.run_id }}-${{ github.run_attempt }}
 
 jobs:
   snapshots:
-    name: snapshots (${{ matrix.device }})
+    name: snapshots (${{ matrix.device }} ${{ matrix.shard }})
     runs-on: ubuntu-latest
     container: discourse/discourse_test:release
     timeout-minutes: 60
@@ -45,8 +45,15 @@ jobs:
 
     strategy:
       fail-fast: false
+      # Each device leg is split across jobs by spec file. Changing a shard
+      # count renumbers fabricated records, so it needs a new baseline.
       matrix:
-        device: [desktop, mobile]
+        include:
+          - { device: desktop, shard: 1/3 }
+          - { device: desktop, shard: 2/3 }
+          - { device: desktop, shard: 3/3 }
+          - { device: mobile, shard: 1/2 }
+          - { device: mobile, shard: 2/2 }
 
     defaults:
       run:
@@ -64,7 +71,7 @@ jobs:
       PLAYWRIGHT_BROWSERS_PATH: /home/discourse/.cache/ms-playwright
       SCREENSHOTS_THEMES: foundation
       SNAPPY_DEVICES: ${{ matrix.device }}
-      SPEC_OPTS: "--profile 15"
+      SCREENSHOTS_SHARD: ${{ matrix.shard }}
 
     steps:
       - name: Set working directory owner

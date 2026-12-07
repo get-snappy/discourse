@@ -152,6 +152,9 @@ module SnappySnapshot
   end
 
   MESSAGE_BUS_PATH = %r{/message-bus/}
+  # Most pages settle within a second. The rest keep a request open (e.g. a
+  # long poll started before MessageBus was blocked) and would only time out.
+  IDLE_TIMEOUT_MS = 3_000
 
   def snappy_wait_for_idle(pw_page)
     # MessageBus long-polls keep the network busy, so networkidle would
@@ -160,11 +163,8 @@ module SnappySnapshot
     abort = ->(route, _request) { route.abort }
     pw_page.route(MESSAGE_BUS_PATH, abort)
     begin
-      t0 = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-      pw_page.wait_for_load_state(state: "networkidle", timeout: 10_000)
-      $stdout.puts "SNAPTIME idle_ok #{(Process.clock_gettime(Process::CLOCK_MONOTONIC) - t0).round(2)}"
+      pw_page.wait_for_load_state(state: "networkidle", timeout: IDLE_TIMEOUT_MS)
     rescue Playwright::TimeoutError
-      $stdout.puts "SNAPTIME idle_timeout #{(Process.clock_gettime(Process::CLOCK_MONOTONIC) - t0).round(2)}"
       # page is visually complete; a stray background request is still open
     ensure
       pw_page.unroute(MESSAGE_BUS_PATH, handler: abort)

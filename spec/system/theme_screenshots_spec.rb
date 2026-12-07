@@ -93,6 +93,17 @@ describe "Theme screenshots" do
       .glob(patterns)
       .reject { |f| File.realpath(f) == File.realpath(__FILE__) }
       .select { |f| File.read(f).include?("screenshot_marker") }
+      .then { |files| shard(files) }
+  end
+
+  # SCREENSHOTS_SHARD=k/n runs every nth spec file, starting with the kth, so
+  # CI can split a device leg across jobs. Fabricator sequences and record ids
+  # depend on which files ran earlier in the process, so changing n renumbers
+  # them and needs a new baseline.
+  def shard(files)
+    spec = ENV["SCREENSHOTS_SHARD"].presence or return files
+    index, count = spec.split("/").map(&:to_i)
+    files.select.with_index { |_, i| i % count == index - 1 }
   end
 
   def run_marker_matrix(device:)
