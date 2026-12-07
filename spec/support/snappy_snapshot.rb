@@ -52,6 +52,9 @@ module SnappySnapshot
 
     page.driver.with_playwright_page do |pw_page|
       snappy_wait_for_idle(pw_page) if wait_for_idle
+      # Capture at the height the snapshot is rendered at: script-computed
+      # sizes and lazily rendered lists in the DOM depend on the viewport.
+      pw_page.set_viewport_size(width: pw_page.viewport_size[:width], height: VIEWPORT_HEIGHT)
       html =
         SnappySnapshot.self_contained_html(
           pw_page.content,
@@ -161,15 +164,17 @@ module SnappySnapshot
 end
 
 module SnappySnapshotMarkerHook
+  # Under SNAPPY=1 the marker sends HTML to Snappy in place of Discourse's own
+  # PNG capture, which would otherwise wait for the network a second time and
+  # take a screenshot nothing uses. It also leaves MessageBus running: the PNG
+  # capture blocks /message-bus/ for the rest of the example, which stops
+  # specs that assert on live updates after a marker.
   def screenshot_marker(precision_threshold: nil, **marker_options)
-    super(**marker_options)
-    # With TAKE_SCREENSHOTS=1, screenshot_marker has just waited for the network
-    # to settle. Waiting again doubles the time per marker, which pushes specs
-    # with two markers and a never-idle page past the 45s per-example limit on CI.
+    return super(**marker_options) unless ENV["SNAPPY"] == "1"
+
     snappy_snapshot(
       label: marker_options[:label],
       only: marker_options[:only],
-      wait_for_idle: ENV["TAKE_SCREENSHOTS"] != "1",
       precision_threshold: precision_threshold,
     )
   end
