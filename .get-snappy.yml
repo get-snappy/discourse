@@ -7,6 +7,13 @@
 # link it into public/ before running:
 #   ln -sfn ../tmp/stylesheet-cache/test_0/default public/stylesheets
 local_dist_dir: "public"
+# Compiled stylesheets load web fonts from the Capybara server by absolute URL
+# (port 31337 + TEST_ENV_NUMBER), which has stopped by the time snapshots
+# render. Serving those URLs from local_dist_dir keeps the fonts.
+asset_origins:
+  - "http://localhost:31337"
+  - "http://localhost:31338"
+  - "http://localhost:31339"
 # See script/snappy_devices for the device and parallel options.
 test_command: script/snappy_devices
 browsers: ["chrome"]

@@ -21,7 +21,7 @@ permissions:
   contents: read
 
 env:
-  GET_SNAPPY_CLI_VERSION: 0.7.4
+  GET_SNAPPY_CLI_VERSION: 0.7.5
   GET_SNAPPY_SERVER_LOCATION: https://staging.get-snappy.com
   GET_SNAPPY_API_KEY: ${{ secrets.GET_SNAPPY_API_KEY }}
   GET_SNAPPY_BRANCH: ${{ github.head_ref || github.ref_name }}
