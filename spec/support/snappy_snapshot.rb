@@ -59,6 +59,7 @@ module SnappySnapshot
       if wait_for_idle
         snappy_wait_for_idle(pw_page)
       else
+        snappy_block_message_bus(pw_page)
         snappy_wait_for_frames(pw_page)
       end
       html =
@@ -157,19 +158,24 @@ module SnappySnapshot
   IDLE_TIMEOUT_MS = 3_000
 
   def snappy_wait_for_idle(pw_page)
-    # MessageBus long-polls keep the network busy, so networkidle would
-    # otherwise never settle. Unlike screenshot_marker, the block is lifted
-    # afterwards so later steps in the spec still receive live updates.
-    abort = ->(route, _request) { route.abort }
-    pw_page.route(MESSAGE_BUS_PATH, abort)
+    snappy_block_message_bus(pw_page)
     begin
       pw_page.wait_for_load_state(state: "networkidle", timeout: IDLE_TIMEOUT_MS)
     rescue Playwright::TimeoutError
       # page is visually complete; a stray background request is still open
-    ensure
-      pw_page.unroute(MESSAGE_BUS_PATH, handler: abort)
     end
     snappy_wait_for_frames(pw_page)
+  end
+
+  # From the first snapshot on, MessageBus stays blocked for the rest of the
+  # example, as screenshot_marker does. Live updates (presence, chat read
+  # state) would otherwise land before or after a capture depending on
+  # timing. MessageBus long-polls would also keep networkidle from settling.
+  def snappy_block_message_bus(pw_page)
+    return if @snappy_message_bus_blocked
+
+    pw_page.route(MESSAGE_BUS_PATH, ->(route, _request) { route.abort })
+    @snappy_message_bus_blocked = true
   end
 
   # networkidle can resolve before layout work queued by the resize has run.
@@ -183,9 +189,7 @@ end
 module SnappySnapshotMarkerHook
   # Under SNAPPY=1 the marker sends HTML to Snappy in place of Discourse's own
   # PNG capture, which would otherwise wait for the network a second time and
-  # take a screenshot nothing uses. It also leaves MessageBus running: the PNG
-  # capture blocks /message-bus/ for the rest of the example, which stops
-  # specs that assert on live updates after a marker.
+  # take a screenshot nothing uses.
   def screenshot_marker(precision_threshold: nil, **marker_options)
     return super(**marker_options) unless ENV["SNAPPY"] == "1"
 
