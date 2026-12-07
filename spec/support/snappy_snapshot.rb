@@ -160,8 +160,11 @@ module SnappySnapshot
     abort = ->(route, _request) { route.abort }
     pw_page.route(MESSAGE_BUS_PATH, abort)
     begin
+      t0 = Process.clock_gettime(Process::CLOCK_MONOTONIC)
       pw_page.wait_for_load_state(state: "networkidle", timeout: 10_000)
+      $stdout.puts "SNAPTIME idle_ok #{(Process.clock_gettime(Process::CLOCK_MONOTONIC) - t0).round(2)}"
     rescue Playwright::TimeoutError
+      $stdout.puts "SNAPTIME idle_timeout #{(Process.clock_gettime(Process::CLOCK_MONOTONIC) - t0).round(2)}"
       # page is visually complete; a stray background request is still open
     ensure
       pw_page.unroute(MESSAGE_BUS_PATH, handler: abort)

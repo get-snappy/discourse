@@ -64,6 +64,7 @@ jobs:
       PLAYWRIGHT_BROWSERS_PATH: /home/discourse/.cache/ms-playwright
       SCREENSHOTS_THEMES: foundation
       SNAPPY_DEVICES: ${{ matrix.device }}
+      SPEC_OPTS: "--profile 15"
 
     steps:
       - name: Set working directory owner
