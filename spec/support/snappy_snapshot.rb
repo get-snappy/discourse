@@ -51,10 +51,16 @@ module SnappySnapshot
     width = nil
 
     page.driver.with_playwright_page do |pw_page|
-      snappy_wait_for_idle(pw_page) if wait_for_idle
       # Capture at the height the snapshot is rendered at: script-computed
       # sizes and lazily rendered lists in the DOM depend on the viewport.
+      # Resizing before the idle wait gives resize handlers time to re-lay
+      # out the page; capturing straight after the resize keeps the old layout.
       pw_page.set_viewport_size(width: pw_page.viewport_size[:width], height: VIEWPORT_HEIGHT)
+      if wait_for_idle
+        snappy_wait_for_idle(pw_page)
+      else
+        snappy_wait_for_frames(pw_page)
+      end
       html =
         SnappySnapshot.self_contained_html(
           pw_page.content,
@@ -160,6 +166,14 @@ module SnappySnapshot
     ensure
       pw_page.unroute(MESSAGE_BUS_PATH, handler: abort)
     end
+    snappy_wait_for_frames(pw_page)
+  end
+
+  # networkidle can resolve before layout work queued by the resize has run.
+  def snappy_wait_for_frames(pw_page)
+    pw_page.evaluate(
+      "() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))",
+    )
   end
 end
 
