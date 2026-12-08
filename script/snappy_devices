@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# Runs the theme screenshot matrix once per device, for `get-snappy
+# snapshot-run` (see .get-snappy.yml).
+#
+#   SNAPPY_DEVICES            devices to run (default: "desktop mobile")
+#   SNAPPY_PARALLEL_DEVICES=1 run the devices at the same time
+#   SCREENSHOTS_THEMES        themes to run (default: foundation, which the
+#                             baseline is recorded with)
+#
+# One rspec process per device: switching from the desktop leg to the mobile
+# leg inside a single process hangs on the first mobile example.
+#
+# Parallel devices use TEST_ENV_NUMBER 1, 2, ..., which gives each its own
+# database (discourse_test_N) and Redis. Create the databases once with:
+#
+#   LOAD_PLUGINS=1 RAILS_ENV=test TEST_ENV_NUMBER=1 bin/rake db:create db:migrate
+#   LOAD_PLUGINS=1 RAILS_ENV=test TEST_ENV_NUMBER=2 bin/rake db:create db:migrate
+
+set -uo pipefail
+cd "$(dirname "$0")/.."
+
+read -r -a devices <<<"${SNAPPY_DEVICES:-desktop mobile}"
+
+run_device() {
+  LOAD_PLUGINS=1 SNAPPY=1 TAKE_SCREENSHOTS=1 SCREENSHOTS_MODES=light \
+    SCREENSHOTS_THEMES="${SCREENSHOTS_THEMES:-foundation}" \
+    SCREENSHOTS_DEVICES="$1" \
+    bin/rspec --seed 1 spec/system/theme_screenshots_spec.rb
+}
+
+status=0
+
+if [ "${SNAPPY_PARALLEL_DEVICES:-}" != "1" ]; then
+  for device in "${devices[@]}"; do
+    run_device "$device" || status=1
+  done
+  exit $status
+fi
+
+# Snapshots load stylesheets from public/stylesheets, which links to the
+# test_0 cache. Each parallel process compiles into its own test_N cache, so
+# point those at test_0. Stylesheet file names include a content digest, so
+# the processes never write different files under the same name.
+cache=tmp/stylesheet-cache
+mkdir -p "$cache/test_0"
+
+pids=()
+for i in "${!devices[@]}"; do
+  n=$((i + 1))
+  device="${devices[$i]}"
+
+  if [ ! -L "$cache/test_$n" ]; then
+    rm -rf "$cache/test_$n"
+    ln -s test_0 "$cache/test_$n"
+  fi
+
+  # config/boot.rb starts a Redis on port 10000+N after deleting its data
+  # directory. One left running by an earlier command (e.g. the db:migrate
+  # above) keeps the port, so the specs would talk to a Redis whose
+  # directory is gone, and every write fails with MISCONF.
+  redis-cli -p $((10000 + n)) shutdown nosave >/dev/null 2>&1 || true
+
+  TEST_ENV_NUMBER=$n run_device "$device" 2>&1 | sed -u "s/^/[$device] /" &
+  pids+=($!)
+done
+
+for pid in "${pids[@]}"; do
+  wait "$pid" || status=1
+done
+exit $status

@@ -138,6 +138,8 @@ describe "Creating invites with roles" do
       expect(modal).to have_summary
       cdp.clipboard_has_text?(Invite.last.link)
       expect(page).to have_css(".copy-button.ok")
+      # "Link copied!" reverts to "Copy link" on a timer, so capture after it.
+      expect(page).to have_no_css(".copy-button.ok")
       screenshot_marker(label: "invite-created", only: :desktop)
 
       invite = Invite.last

@@ -1,8 +1,10 @@
 import Component from "@glimmer/component";
 import { trustHTML } from "@ember/template";
+import { isRailsTesting } from "discourse/lib/environment";
 
 export default class ThemesGridPlaceholder extends Component {
-  randomVariant = Math.floor(Math.random() * 4);
+  // Fixed under Rails system tests so screenshots of the grid are stable.
+  randomVariant = isRailsTesting() ? 0 : Math.floor(Math.random() * 4);
 
   get themeColors() {
     if (this.args.theme.color_scheme) {
