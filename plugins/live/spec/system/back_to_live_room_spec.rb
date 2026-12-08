@@ -35,6 +35,8 @@ describe "Back to live room button" do
     chat_page.visit_thread(thread)
 
     expect(back_to_live_room).to have_back_to_room_button
+    # Presence arrives over MessageBus some time after the page loads.
+    expect(page).to have_css(".chat-user-avatar.is-online")
     screenshot_marker(label: "back-to-live-room-full-page", only: :desktop)
     back_to_live_room.click
 
