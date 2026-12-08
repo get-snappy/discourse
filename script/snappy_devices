@@ -22,7 +22,7 @@ cd "$(dirname "$0")/.."
 read -r -a devices <<<"${SNAPPY_DEVICES:-desktop mobile}"
 
 run_device() {
-  LOAD_PLUGINS=1 SNAPPY=1 TAKE_SCREENSHOTS=1 SCREENSHOTS_MODES=light \
+  LOAD_PLUGINS=1 SNAPPY=0 TAKE_SCREENSHOTS=1 SCREENSHOTS_MODES=light \
     SCREENSHOTS_THEMES="${SCREENSHOTS_THEMES:-foundation}" \
     SCREENSHOTS_DEVICES="$1" \
     bin/rspec --seed 1 spec/system/theme_screenshots_spec.rb

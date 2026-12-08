@@ -145,14 +145,5 @@ jobs:
       # (spec/support/ci.rb). Screenshot markers wait up to 10 seconds each for
       # the network to settle, so specs with several markers exceed it.
       - name: Take and upload snapshots
-        run: env -u CI npx --yes "@get-snappy/cli@$GET_SNAPPY_CLI_VERSION" snapshot-run
+        run: env -u CI script/snappy_devices
 
-  finalize:
-    name: finalize
-    needs: snapshots
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-
-    steps:
-      - name: Complete the Get Snappy build
-        run: npx --yes "@get-snappy/cli@$GET_SNAPPY_CLI_VERSION" finalize-build
